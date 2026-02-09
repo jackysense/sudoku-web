@@ -1,504 +1,534 @@
-// 数独游戏 JavaScript
+/* ========================================
+   经典数独 - Game Logic
+   ======================================== */
+(function () {
+    'use strict';
 
-class SudokuGame {
-    constructor() {
-        this.board = [];
-        this.solution = [];
-        this.initialBoard = [];
-        this.selectedCell = null;
-        this.errors = 0;
-        this.maxErrors = 3;
-        this.timer = null;
-        this.seconds = 0;
-        this.isNoteMode = false;
-        this.history = [];
-        this.notes = Array(81).fill(null).map(() => new Set());
-        
-        this.difficulty = {
-            easy: 38,    // 挖掉的数量
-            medium: 47,
-            hard: 56,
-            expert: 61
-        };
-        
-        this.init();
-    }
-    
-    init() {
-        this.createBoard();
-        this.bindEvents();
-        this.newGame();
-    }
-    
-    // 创建数独棋盘DOM
-    createBoard() {
-        const boardEl = document.getElementById('board');
-        boardEl.innerHTML = '';
-        
-        for (let i = 0; i < 81; i++) {
-            const cell = document.createElement('div');
-            cell.className = 'cell';
-            cell.dataset.index = i;
-            boardEl.appendChild(cell);
-        }
-    }
-    
-    // 绑定事件
-    bindEvents() {
-        // 单元格点击
-        document.getElementById('board').addEventListener('click', (e) => {
-            const cell = e.target.closest('.cell');
-            if (cell) {
-                this.selectCell(parseInt(cell.dataset.index));
-            }
-        });
-        
-        // 数字键盘点击
-        document.querySelectorAll('.num-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const num = parseInt(btn.dataset.num);
-                this.enterNumber(num);
-            });
-        });
-        
-        // 键盘输入
-        document.addEventListener('keydown', (e) => {
-            if (e.key >= '1' && e.key <= '9') {
-                this.enterNumber(parseInt(e.key));
-            } else if (e.key === 'Backspace' || e.key === 'Delete') {
-                this.erase();
-            } else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) {
-                this.undo();
-            } else if (e.key === 'ArrowUp' && this.selectedCell !== null) {
-                e.preventDefault();
-                this.selectCell(Math.max(0, this.selectedCell - 9));
-            } else if (e.key === 'ArrowDown' && this.selectedCell !== null) {
-                e.preventDefault();
-                this.selectCell(Math.min(80, this.selectedCell + 9));
-            } else if (e.key === 'ArrowLeft' && this.selectedCell !== null) {
-                e.preventDefault();
-                this.selectCell(Math.max(0, this.selectedCell - 1));
-            } else if (e.key === 'ArrowRight' && this.selectedCell !== null) {
-                e.preventDefault();
-                this.selectCell(Math.min(80, this.selectedCell + 1));
-            }
-        });
-        
-        // 控制按钮
-        document.getElementById('undo-btn').addEventListener('click', () => this.undo());
-        document.getElementById('erase-btn').addEventListener('click', () => this.erase());
-        document.getElementById('note-btn').addEventListener('click', () => this.toggleNoteMode());
-        document.getElementById('hint-btn').addEventListener('click', () => this.hint());
-        document.getElementById('new-game-btn').addEventListener('click', () => this.newGame());
-        
-        // 难度选择
-        document.getElementById('difficulty').addEventListener('change', () => this.newGame());
-        
-        // 弹窗按钮
-        document.getElementById('play-again-btn').addEventListener('click', () => {
-            this.hideModal('win-modal');
-            this.newGame();
-        });
-        
-        document.getElementById('try-again-btn').addEventListener('click', () => {
-            this.hideModal('game-over-modal');
-            this.newGame();
-        });
-    }
-    
-    // 生成完整数独
-    generateSudoku() {
-        // 初始化空棋盘
-        this.board = Array(81).fill(0);
-        
-        // 填充对角线上的三个3x3宫格（互相独立）
-        for (let box = 0; box < 9; box += 3) {
-            this.fillBox(box * 9 + box % 3 * 3 + Math.floor(box / 3) * 27);
-        }
-        
-        // 求解填充剩余格子
-        this.solve();
-        this.solution = [...this.board];
-        
-        // 挖空
-        this.puzzle = [...this.board];
-        this.removeCells();
-    }
-    
-    // 填充一个3x3宫格
-    fillBox(startIndex) {
-        const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-        this.shuffleArray(nums);
-        
-        const row = Math.floor(startIndex / 9);
-        const col = startIndex % 9;
-        
-        for (let i = 0; i < 3; i++) {
-            for (let j = 0; j < 3; j++) {
-                const idx = (row + i) * 9 + (col + j);
-                this.board[idx] = nums[i * 3 + j];
-            }
-        }
-    }
-    
-    // 洗牌数组
-    shuffleArray(array) {
-        for (let i = array.length - 1; i > 0; i--) {
+    // ---- Config ----
+    const DIFFICULTY_MAP = {
+        easy:   { label: '简单', clues: 38 },
+        medium: { label: '中等', clues: 30 },
+        hard:   { label: '困难', clues: 25 },
+        expert: { label: '专家', clues: 20 }
+    };
+    const MAX_ERRORS = 3;
+    const SCORE_CORRECT = 10;
+    const SCORE_HINT = -5;
+
+    // ---- State ----
+    let solution = [];       // 9x9 solution
+    let puzzle = [];         // 9x9 current board (0 = empty)
+    let given = [];          // 9x9 boolean (true = pre-filled)
+    let notes = [];          // 9x9 array of Set
+    let history = [];        // undo stack
+    let selectedRow = -1;
+    let selectedCol = -1;
+    let errors = 0;
+    let score = 0;
+    let hints = 1;
+    let notesMode = false;
+    let difficulty = 'easy';
+    let timerSeconds = 0;
+    let timerInterval = null;
+    let paused = false;
+    let gameActive = false;
+    let puzzleId = 0;
+
+    // ---- DOM refs ----
+    const boardEl = document.getElementById('board');
+    const numberBar = document.getElementById('number-bar');
+    const infoDiff = document.getElementById('info-diff');
+    const infoScore = document.getElementById('info-score');
+    const infoErrors = document.getElementById('info-errors');
+    const infoTime = document.getElementById('info-time');
+    const notesLabel = document.getElementById('notes-label');
+    const hintCount = document.getElementById('hint-count');
+    const diffModal = document.getElementById('difficulty-modal');
+    const gameoverModal = document.getElementById('gameover-modal');
+    const gameoverTitle = document.getElementById('gameover-title');
+    const gameoverMsg = document.getElementById('gameover-msg');
+    const pauseModal = document.getElementById('pause-modal');
+
+    // ---- Sudoku Generator (Backtracking) ----
+
+    function shuffleArray(arr) {
+        for (let i = arr.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
-            [array[i], array[j]] = [array[j], array[i]];
+            [arr[i], arr[j]] = [arr[j], arr[i]];
         }
+        return arr;
     }
-    
-    // 求解数独
-    solve() {
-        const emptyIndex = this.board.findIndex(cell => cell === 0);
-        if (emptyIndex === -1) return true;
-        
-        const row = Math.floor(emptyIndex / 9);
-        const col = emptyIndex % 9;
-        const used = this.getUsedNumbers(row, col);
-        
-        for (let num = 1; num <= 9; num++) {
-            if (!used.has(num)) {
-                this.board[emptyIndex] = num;
-                if (this.solve()) return true;
-                this.board[emptyIndex] = 0;
-            }
+
+    function isValid(board, row, col, num) {
+        for (let i = 0; i < 9; i++) {
+            if (board[row][i] === num) return false;
+            if (board[i][col] === num) return false;
         }
-        
-        return false;
+        const br = Math.floor(row / 3) * 3;
+        const bc = Math.floor(col / 3) * 3;
+        for (let r = br; r < br + 3; r++)
+            for (let c = bc; c < bc + 3; c++)
+                if (board[r][c] === num) return false;
+        return true;
     }
-    
-    // 获取已使用的数字
-    getUsedNumbers(row, col) {
-        const used = new Set();
-        
-        // 检查行
-        for (let c = 0; c < 9; c++) {
-            const val = this.board[row * 9 + c];
-            if (val !== 0) used.add(val);
-        }
-        
-        // 检查列
+
+    function solveSudoku(board) {
         for (let r = 0; r < 9; r++) {
-            const val = this.board[r * 9 + col];
-            if (val !== 0) used.add(val);
-        }
-        
-        // 检查3x3宫格
-        const boxRow = Math.floor(row / 3) * 3;
-        const boxCol = Math.floor(col / 3) * 3;
-        for (let r = 0; r < 3; r++) {
-            for (let c = 0; c < 3; c++) {
-                const val = this.board[(boxRow + r) * 9 + (boxCol + c)];
-                if (val !== 0) used.add(val);
-            }
-        }
-        
-        return used;
-    }
-    
-    // 挖空
-    removeCells() {
-        const difficulty = document.getElementById('difficulty').value;
-        const removeCount = this.difficulty[difficulty];
-        
-        const indices = Array.from({ length: 81 }, (_, i) => i);
-        this.shuffleArray(indices);
-        
-        for (let i = 0; i < removeCount; i++) {
-            this.puzzle[indices[i]] = 0;
-        }
-    }
-    
-    // 新游戏
-    newGame() {
-        this.generateSudoku();
-        this.initialBoard = [...this.puzzle];
-        this.errors = 0;
-        this.seconds = 0;
-        this.history = [];
-        this.notes = Array(81).fill(null).map(() => new Set());
-        this.isNoteMode = false;
-        this.selectedCell = null;
-        
-        this.renderBoard();
-        this.updateNumberCounts();
-        this.updateErrors();
-        this.updateTimer();
-        this.startTimer();
-        this.updateNoteButton();
-        this.updateCoordinates();
-    }
-    
-    // 渲染棋盘
-    renderBoard() {
-        const cells = document.querySelectorAll('.cell');
-        const selectedNum = this.selectedCell !== null ? 
-            (this.selectedCell !== null && this.puzzle[this.selectedCell] !== 0 ? this.puzzle[this.selectedCell] : null) : null;
-        
-        cells.forEach((cell, index) => {
-            const value = this.puzzle[index];
-            const isFixed = this.initialBoard[index] !== 0;
-            const isSelected = this.selectedCell === index;
-            const row = Math.floor(index / 9);
-            const col = index % 9;
-            const isSameNumber = selectedNum && value === selectedNum;
-            
-            cell.className = 'cell';
-            cell.innerHTML = '';
-            
-            if (value !== 0) {
-                cell.textContent = value;
-                cell.classList.add(isFixed ? 'fixed' : 'user-input');
-            } else if (this.notes[index].size > 0) {
-                // 显示备注
-                for (let n = 1; n <= 9; n++) {
-                    if (this.notes[index].has(n)) {
-                        const span = document.createElement('span');
-                        span.className = 'note-num';
-                        span.textContent = n;
-                        cell.appendChild(span);
+            for (let c = 0; c < 9; c++) {
+                if (board[r][c] === 0) {
+                    const nums = shuffleArray([1,2,3,4,5,6,7,8,9]);
+                    for (const n of nums) {
+                        if (isValid(board, r, c, n)) {
+                            board[r][c] = n;
+                            if (solveSudoku(board)) return true;
+                            board[r][c] = 0;
+                        }
                     }
-                }
-                cell.classList.add('note');
-            }
-            
-            if (isSelected) {
-                cell.classList.add('selected');
-            }
-            
-            // 高亮行列和相同数字
-            if (this.selectedCell !== null) {
-                const selectedRow = Math.floor(this.selectedCell / 9);
-                const selectedCol = this.selectedCell % 9;
-                
-                if (row === selectedRow || col === selectedCol || isSameNumber) {
-                    cell.classList.add('highlighted');
+                    return false;
                 }
             }
-        });
-    }
-    
-    // 选择单元格
-    selectCell(index) {
-        this.selectedCell = index;
-        this.renderBoard();
-        this.updateCoordinates();
-    }
-    
-    // 更新坐标显示
-    updateCoordinates() {
-        const coordEl = document.getElementById('coordinates');
-        if (this.selectedCell !== null) {
-            const row = String.fromCharCode(65 + Math.floor(this.selectedCell / 9));
-            const col = (this.selectedCell % 9) + 1;
-            coordEl.textContent = row + col;
-        } else {
-            coordEl.textContent = '-';
         }
+        return true;
     }
-    
-    // 输入数字
-    enterNumber(num) {
-        if (this.selectedCell === null) return;
-        if (this.initialBoard[this.selectedCell] !== 0) return; // 固定格子不能修改
-        if (this.errors >= this.maxErrors) return;
-        
-        const index = this.selectedCell;
-        const prevValue = this.puzzle[index];
-        const prevNote = new Set(this.notes[index]);
-        
-        if (this.isNoteMode) {
-            // 备注模式
-            if (prevValue === 0) {
-                this.history.push({ index, prevValue, prevNote: new Set(prevNote) });
-                if (this.notes[index].has(num)) {
-                    this.notes[index].delete(num);
-                } else {
-                    this.notes[index].add(num);
-                }
+
+    function generatePuzzle(diff) {
+        // Generate full solution
+        const board = Array.from({length: 9}, () => Array(9).fill(0));
+        solveSudoku(board);
+        const sol = board.map(r => [...r]);
+
+        // Remove cells
+        const clues = DIFFICULTY_MAP[diff].clues;
+        const totalRemove = 81 - clues;
+        const positions = shuffleArray(
+            Array.from({length: 81}, (_, i) => [Math.floor(i/9), i%9])
+        );
+
+        let removed = 0;
+        for (const [r, c] of positions) {
+            if (removed >= totalRemove) break;
+            board[r][c] = 0;
+            removed++;
+        }
+
+        return { solution: sol, puzzle: board.map(r => [...r]) };
+    }
+
+    // ---- Game Init ----
+
+    function startGame(diff) {
+        difficulty = diff;
+        const gen = generatePuzzle(diff);
+        solution = gen.solution;
+        puzzle = gen.puzzle;
+        given = puzzle.map(r => r.map(v => v !== 0));
+        notes = Array.from({length: 9}, () => Array.from({length: 9}, () => new Set()));
+        history = [];
+        selectedRow = -1;
+        selectedCol = -1;
+        errors = 0;
+        score = 0;
+        hints = 1;
+        notesMode = false;
+        timerSeconds = 0;
+        paused = false;
+        gameActive = true;
+        puzzleId = Math.floor(Math.random() * 9000) + 1000;
+
+        diffModal.style.display = 'none';
+        gameoverModal.style.display = 'none';
+        pauseModal.style.display = 'none';
+
+        updateNotesLabel();
+        hintCount.textContent = hints;
+        updateInfo();
+        buildBoard();
+        buildNumbers();
+        startTimer();
+    }
+
+    // ---- Timer ----
+
+    function startTimer() {
+        clearInterval(timerInterval);
+        timerInterval = setInterval(() => {
+            if (!paused && gameActive) {
+                timerSeconds++;
+                updateTimeDisplay();
             }
-        } else {
-            // 普通模式
-            if (prevValue !== 0 || this.notes[index].size > 0) {
-                this.history.push({ index, prevValue, prevNote: new Set(prevNote) });
-            }
-            
-            this.puzzle[index] = num;
-            this.notes[index].clear();
-            
-            // 检查错误
-            const solution = this.solution[index];
-            if (num !== solution) {
-                this.errors++;
-                this.updateErrors();
-                this.showError(index);
-                
-                if (this.errors >= this.maxErrors) {
-                    this.gameOver();
-                    return;
-                }
-            }
-            
-            // 检查胜利
-            this.checkWin();
-        }
-        
-        this.renderBoard();
-        this.updateNumberCounts();
-    }
-    
-    // 擦除
-    erase() {
-        if (this.selectedCell === null) return;
-        if (this.initialBoard[this.selectedCell] !== 0) return;
-        
-        const index = this.selectedCell;
-        const prevValue = this.puzzle[index];
-        const prevNote = new Set(this.notes[index]);
-        
-        if (prevValue !== 0 || prevNote.size > 0) {
-            this.history.push({ index, prevValue, prevNote });
-            this.puzzle[index] = 0;
-            this.notes[index].clear();
-            
-            this.renderBoard();
-            this.updateNumberCounts();
-        }
-    }
-    
-    // 撤销
-    undo() {
-        if (this.history.length === 0) return;
-        
-        const lastAction = this.history.pop();
-        this.puzzle[lastAction.index] = lastAction.prevValue;
-        this.notes[lastAction.index] = new Set(lastAction.prevNote);
-        
-        this.renderBoard();
-        this.updateNumberCounts();
-    }
-    
-    // 切换备注模式
-    toggleNoteMode() {
-        this.isNoteMode = !this.isNoteMode;
-        this.updateNoteButton();
-    }
-    
-    // 更新备注按钮状态
-    updateNoteButton() {
-        const noteBtn = document.getElementById('note-btn');
-        if (this.isNoteMode) {
-            noteBtn.classList.add('active');
-        } else {
-            noteBtn.classList.remove('active');
-        }
-    }
-    
-    // 提示
-    hint() {
-        if (this.selectedCell === null) return;
-        if (this.initialBoard[this.selectedCell] !== 0) return;
-        
-        const solution = this.solution[this.selectedCell];
-        if (solution !== 0) {
-            this.history.push({ 
-                index: this.selectedCell, 
-                prevValue: this.puzzle[this.selectedCell],
-                prevNote: new Set(this.notes[this.selectedCell])
-            });
-            
-            this.puzzle[this.selectedCell] = solution;
-            this.notes[this.selectedCell].clear();
-            
-            this.renderBoard();
-            this.updateNumberCounts();
-            this.checkWin();
-        }
-    }
-    
-    // 显示错误
-    showError(index) {
-        const cells = document.querySelectorAll('.cell');
-        cells[index].classList.add('error');
-        setTimeout(() => {
-            cells[index].classList.remove('error');
-        }, 500);
-    }
-    
-    // 更新错误计数
-    updateErrors() {
-        document.getElementById('errors').textContent = this.errors;
-    }
-    
-    // 更新数字计数
-    updateNumberCounts() {
-        const countEl = document.getElementById('number-counts');
-        countEl.innerHTML = '';
-        
-        for (let num = 1; num <= 9; num++) {
-            const count = this.puzzle.filter(v => v === num).length;
-            const total = this.solution.filter(v => v === num).length;
-            
-            const countDiv = document.createElement('div');
-            countDiv.className = 'number-count';
-            countDiv.textContent = `${num}:${count}`;
-            countDiv.title = `数字 ${num} 已填 ${count}/9`;
-            
-            if (count === 9) {
-                countDiv.classList.add('complete');
-            } else if (count > 0) {
-                countDiv.classList.add('partial');
-            }
-            
-            countEl.appendChild(countDiv);
-        }
-    }
-    
-    // 计时器
-    startTimer() {
-        if (this.timer) clearInterval(this.timer);
-        this.timer = setInterval(() => {
-            this.seconds++;
-            this.updateTimer();
         }, 1000);
     }
-    
-    updateTimer() {
-        const mins = Math.floor(this.seconds / 60).toString().padStart(2, '0');
-        const secs = (this.seconds % 60).toString().padStart(2, '0');
-        document.getElementById('timer').textContent = `${mins}:${secs}`;
+
+    function updateTimeDisplay() {
+        const m = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+        const s = String(timerSeconds % 60).padStart(2, '0');
+        infoTime.textContent = `${m}:${s}`;
     }
-    
-    // 检查胜利
-    checkWin() {
-        const isComplete = this.puzzle.every((val, idx) => val === this.solution[idx]);
-        if (isComplete) {
-            clearInterval(this.timer);
-            document.getElementById('final-time').textContent = document.getElementById('timer').textContent;
-            this.showModal('win-modal');
+
+    // ---- Info Updates ----
+
+    function updateInfo() {
+        infoDiff.textContent = `${DIFFICULTY_MAP[difficulty].label}-${puzzleId}`;
+        infoScore.textContent = score;
+        infoErrors.textContent = `${errors}/${MAX_ERRORS}`;
+        updateTimeDisplay();
+    }
+
+    function updateNotesLabel() {
+        notesLabel.textContent = `备注 ${notesMode ? 'on' : 'off'}`;
+        document.getElementById('btn-notes').classList.toggle('active', notesMode);
+    }
+
+    // ---- Board Rendering ----
+
+    function buildBoard() {
+        boardEl.innerHTML = '';
+        for (let r = 0; r < 9; r++) {
+            for (let c = 0; c < 9; c++) {
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                cell.dataset.row = r;
+                cell.dataset.col = c;
+                cell.addEventListener('click', () => selectCell(r, c));
+                boardEl.appendChild(cell);
+            }
+        }
+        renderBoard();
+    }
+
+    function renderBoard() {
+        const cells = boardEl.querySelectorAll('.cell');
+        cells.forEach(cell => {
+            const r = +cell.dataset.row;
+            const c = +cell.dataset.col;
+            const val = puzzle[r][c];
+
+            // Reset classes
+            cell.className = 'cell';
+            cell.dataset.row = r;
+            cell.dataset.col = c;
+
+            // Highlights
+            if (selectedRow >= 0 && selectedCol >= 0) {
+                if (r === selectedRow || c === selectedCol) cell.classList.add('highlight-rc');
+                const sameBox = Math.floor(r/3) === Math.floor(selectedRow/3) &&
+                                Math.floor(c/3) === Math.floor(selectedCol/3);
+                if (sameBox) cell.classList.add('highlight-box');
+                if (r === selectedRow && c === selectedCol) cell.classList.add('selected');
+                // Highlight same number
+                if (val !== 0 && puzzle[selectedRow][selectedCol] === val) {
+                    cell.classList.add('same-number');
+                }
+            }
+
+            if (given[r][c]) cell.classList.add('given');
+            else if (val !== 0) cell.classList.add('user-input');
+
+            // Error highlight
+            if (!given[r][c] && val !== 0 && val !== solution[r][c]) {
+                cell.classList.add('error-cell');
+            }
+
+            // Content
+            cell.innerHTML = '';
+            if (val !== 0) {
+                cell.textContent = val;
+            } else if (notes[r][c].size > 0) {
+                const grid = document.createElement('div');
+                grid.className = 'notes-grid';
+                for (let n = 1; n <= 9; n++) {
+                    const sp = document.createElement('span');
+                    sp.textContent = notes[r][c].has(n) ? n : '';
+                    grid.appendChild(sp);
+                }
+                cell.appendChild(grid);
+            }
+        });
+        updateNumbers();
+    }
+
+    // ---- Cell Selection ----
+
+    function selectCell(r, c) {
+        if (!gameActive) return;
+        selectedRow = r;
+        selectedCol = c;
+        renderBoard();
+    }
+
+    // ---- Number Input ----
+
+    function buildNumbers() {
+        numberBar.innerHTML = '';
+        for (let n = 1; n <= 9; n++) {
+            const btn = document.createElement('button');
+            btn.className = 'num-btn';
+            btn.innerHTML = `${n}<span class="remain"></span>`;
+            btn.addEventListener('click', () => inputNumber(n));
+            numberBar.appendChild(btn);
+        }
+        updateNumbers();
+    }
+
+    function updateNumbers() {
+        const counts = Array(10).fill(0);
+        for (let r = 0; r < 9; r++)
+            for (let c = 0; c < 9; c++)
+                if (puzzle[r][c] !== 0) counts[puzzle[r][c]]++;
+
+        const btns = numberBar.querySelectorAll('.num-btn');
+        btns.forEach((btn, i) => {
+            const n = i + 1;
+            const remain = 9 - counts[n];
+            btn.querySelector('.remain').textContent = remain;
+            btn.classList.toggle('completed', remain <= 0);
+        });
+    }
+
+    function inputNumber(n) {
+        if (!gameActive || selectedRow < 0 || selectedCol < 0) return;
+        const r = selectedRow, c = selectedCol;
+        if (given[r][c]) return;
+
+        if (notesMode) {
+            // Toggle note
+            history.push({ type: 'note', r, c, notes: new Set(notes[r][c]), prevVal: puzzle[r][c] });
+            if (notes[r][c].has(n)) notes[r][c].delete(n);
+            else notes[r][c].add(n);
+            if (puzzle[r][c] !== 0) puzzle[r][c] = 0; // Clear value when adding notes
+            renderBoard();
+            return;
+        }
+
+        // Normal input
+        const prevVal = puzzle[r][c];
+        const prevNotes = new Set(notes[r][c]);
+        history.push({ type: 'input', r, c, prevVal, prevNotes });
+
+        puzzle[r][c] = n;
+        notes[r][c] = new Set(); // Clear notes
+
+        if (n !== solution[r][c]) {
+            errors++;
+            updateInfo();
+            if (errors >= MAX_ERRORS) {
+                gameActive = false;
+                clearInterval(timerInterval);
+                renderBoard();
+                setTimeout(() => showGameOver(false), 500);
+                return;
+            }
+        } else {
+            score += SCORE_CORRECT;
+            // Remove this number from notes in same row/col/box
+            removeNoteFromPeers(r, c, n);
+            updateInfo();
+            if (checkWin()) {
+                gameActive = false;
+                clearInterval(timerInterval);
+                renderBoard();
+                setTimeout(() => showGameOver(true), 500);
+                return;
+            }
+        }
+        renderBoard();
+    }
+
+    function removeNoteFromPeers(row, col, num) {
+        for (let i = 0; i < 9; i++) {
+            notes[row][i].delete(num);
+            notes[i][col].delete(num);
+        }
+        const br = Math.floor(row / 3) * 3;
+        const bc = Math.floor(col / 3) * 3;
+        for (let r = br; r < br + 3; r++)
+            for (let c = bc; c < bc + 3; c++)
+                notes[r][c].delete(num);
+    }
+
+    function checkWin() {
+        for (let r = 0; r < 9; r++)
+            for (let c = 0; c < 9; c++)
+                if (puzzle[r][c] !== solution[r][c]) return false;
+        return true;
+    }
+
+    // ---- Actions ----
+
+    function undo() {
+        if (!gameActive || history.length === 0) return;
+        const action = history.pop();
+        if (action.type === 'input') {
+            // If the current value is wrong, revert error count
+            if (puzzle[action.r][action.c] !== solution[action.r][action.c] && puzzle[action.r][action.c] !== 0) {
+                errors = Math.max(0, errors - 1);
+            }
+            // If the previous value was correct and we scored, revert score
+            if (puzzle[action.r][action.c] === solution[action.r][action.c] && action.prevVal !== solution[action.r][action.c]) {
+                score = Math.max(0, score - SCORE_CORRECT);
+            }
+            puzzle[action.r][action.c] = action.prevVal;
+            notes[action.r][action.c] = action.prevNotes;
+        } else if (action.type === 'note') {
+            notes[action.r][action.c] = action.notes;
+            puzzle[action.r][action.c] = action.prevVal;
+        } else if (action.type === 'hint') {
+            // Cannot undo hints
+            return;
+        }
+        updateInfo();
+        renderBoard();
+    }
+
+    function erase() {
+        if (!gameActive || selectedRow < 0 || selectedCol < 0) return;
+        const r = selectedRow, c = selectedCol;
+        if (given[r][c]) return;
+        if (puzzle[r][c] === 0 && notes[r][c].size === 0) return;
+
+        const prevVal = puzzle[r][c];
+        const prevNotes = new Set(notes[r][c]);
+        history.push({ type: 'input', r, c, prevVal, prevNotes });
+
+        // If erasing a wrong answer, revert error
+        if (prevVal !== 0 && prevVal !== solution[r][c]) {
+            errors = Math.max(0, errors - 1);
+            updateInfo();
+        }
+
+        puzzle[r][c] = 0;
+        notes[r][c] = new Set();
+        renderBoard();
+    }
+
+    function toggleNotes() {
+        notesMode = !notesMode;
+        updateNotesLabel();
+    }
+
+    function useHint() {
+        if (!gameActive || hints <= 0) return;
+        // Find an empty cell to hint; prefer selected cell
+        let r = selectedRow, c = selectedCol;
+        if (r < 0 || c < 0 || given[r][c] || puzzle[r][c] === solution[r][c]) {
+            // Find first empty cell
+            let found = false;
+            for (let i = 0; i < 9 && !found; i++)
+                for (let j = 0; j < 9 && !found; j++)
+                    if (puzzle[i][j] !== solution[i][j]) { r = i; c = j; found = true; }
+            if (!found) return;
+        }
+
+        hints--;
+        hintCount.textContent = hints;
+        history.push({ type: 'hint', r, c, prevVal: puzzle[r][c], prevNotes: new Set(notes[r][c]) });
+
+        puzzle[r][c] = solution[r][c];
+        notes[r][c] = new Set();
+        score += SCORE_HINT;
+        if (score < 0) score = 0;
+        removeNoteFromPeers(r, c, solution[r][c]);
+        selectedRow = r;
+        selectedCol = c;
+        updateInfo();
+        renderBoard();
+
+        if (checkWin()) {
+            gameActive = false;
+            clearInterval(timerInterval);
+            setTimeout(() => showGameOver(true), 500);
         }
     }
-    
-    // 游戏结束
-    gameOver() {
-        clearInterval(this.timer);
-        this.showModal('game-over-modal');
-    }
-    
-    // 显示弹窗
-    showModal(id) {
-        document.getElementById(id).classList.remove('hidden');
-    }
-    
-    // 隐藏弹窗
-    hideModal(id) {
-        document.getElementById(id).classList.add('hidden');
-    }
-}
 
-// 初始化游戏
-document.addEventListener('DOMContentLoaded', () => {
-    new SudokuGame();
-});
+    // ---- Game Over ----
+
+    function showGameOver(won) {
+        gameoverModal.style.display = 'flex';
+        if (won) {
+            gameoverTitle.textContent = '🎉 恭喜通关！';
+            gameoverMsg.textContent = `用时 ${infoTime.textContent}，得分 ${score}，错误 ${errors} 次`;
+        } else {
+            gameoverTitle.textContent = '😢 游戏结束';
+            gameoverMsg.textContent = `错误次数已达上限（${MAX_ERRORS}次）`;
+        }
+    }
+
+    // ---- Pause ----
+
+    function togglePause() {
+        if (!gameActive) return;
+        paused = !paused;
+        if (paused) {
+            pauseModal.style.display = 'flex';
+        } else {
+            pauseModal.style.display = 'none';
+        }
+    }
+
+    // ---- Event Bindings ----
+
+    // Difficulty buttons
+    document.querySelectorAll('.diff-btn[data-diff]').forEach(btn => {
+        btn.addEventListener('click', () => startGame(btn.dataset.diff));
+    });
+
+    // Game over restart
+    document.getElementById('gameover-btn').addEventListener('click', () => {
+        gameoverModal.style.display = 'none';
+        diffModal.style.display = 'flex';
+    });
+
+    // Back button
+    document.getElementById('back-btn').addEventListener('click', () => {
+        gameActive = false;
+        clearInterval(timerInterval);
+        diffModal.style.display = 'flex';
+    });
+
+    // Pause
+    document.getElementById('pause-btn').addEventListener('click', togglePause);
+    document.getElementById('resume-btn').addEventListener('click', togglePause);
+
+    // Action buttons
+    document.getElementById('btn-undo').addEventListener('click', undo);
+    document.getElementById('btn-erase').addEventListener('click', erase);
+    document.getElementById('btn-notes').addEventListener('click', toggleNotes);
+    document.getElementById('btn-hint').addEventListener('click', useHint);
+    document.getElementById('btn-ad').addEventListener('click', () => {
+        // AD feature placeholder - could be used for rewarding extra hints
+        alert('观看广告可获得额外提示机会（功能开发中）');
+    });
+
+    // Keyboard support
+    document.addEventListener('keydown', (e) => {
+        if (!gameActive) return;
+        const n = parseInt(e.key);
+        if (n >= 1 && n <= 9) {
+            inputNumber(n);
+            return;
+        }
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+            erase();
+            return;
+        }
+        if (e.key === 'z' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            undo();
+            return;
+        }
+        // Arrow keys
+        if (e.key.startsWith('Arrow') && selectedRow >= 0) {
+            e.preventDefault();
+            let nr = selectedRow, nc = selectedCol;
+            if (e.key === 'ArrowUp') nr = Math.max(0, nr - 1);
+            if (e.key === 'ArrowDown') nr = Math.min(8, nr + 1);
+            if (e.key === 'ArrowLeft') nc = Math.max(0, nc - 1);
+            if (e.key === 'ArrowRight') nc = Math.min(8, nc + 1);
+            selectCell(nr, nc);
+        }
+    });
+
+    // ---- Show difficulty modal on load ----
+    diffModal.style.display = 'flex';
+
+})();

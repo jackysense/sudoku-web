@@ -2,105 +2,131 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sudoku - 数独游戏</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>经典数独</title>
     <link rel="stylesheet" href="style.css">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧩</text></svg>">
 </head>
 <body>
-    <div class="container">
-        <!-- 顶部栏 -->
-        <header class="header">
-            <div class="title">🧩 数独</div>
-            <div class="stats">
-                <div class="stat-item">
-                    <span class="stat-label">难度</span>
-                    <select id="difficulty" class="difficulty-select">
-                        <option value="easy">简单</option>
-                        <option value="medium" selected>中等</option>
-                        <option value="hard">困难</option>
-                        <option value="expert">专家</option>
-                    </select>
-                </div>
-                <div class="stat-item">
-                    <span class="stat-label">⏱️</span>
-                    <span id="timer" class="timer">00:00</span>
-                </div>
-                <div class="stat-item">
-                    <span class="stat-label">❌</span>
-                    <span id="errors" class="errors">0</span>
-                    <span class="stat-label">/ 3</span>
-                </div>
-            </div>
-        </header>
+    <!-- 难度选择遮罩 -->
+    <div id="difficulty-modal" class="modal">
+        <div class="modal-content">
+            <h2>选择难度</h2>
+            <button class="diff-btn" data-diff="easy">简单</button>
+            <button class="diff-btn" data-diff="medium">中等</button>
+            <button class="diff-btn" data-diff="hard">困难</button>
+            <button class="diff-btn" data-diff="expert">专家</button>
+        </div>
+    </div>
 
-        <!-- 坐标显示 -->
-        <div id="coordinates" class="coordinates">A1</div>
+    <!-- 游戏结束遮罩 -->
+    <div id="gameover-modal" class="modal" style="display:none">
+        <div class="modal-content">
+            <h2 id="gameover-title">游戏结束</h2>
+            <p id="gameover-msg"></p>
+            <button id="gameover-btn" class="diff-btn">再来一局</button>
+        </div>
+    </div>
 
-        <!-- 数独棋盘 -->
-        <div class="board-container">
-            <div class="row-labels">
-                <span>A</span>
-                <span>B</span>
-                <span>C</span>
-                <span>D</span>
-                <span>E</span>
-                <span>F</span>
-                <span>G</span>
-                <span>H</span>
-                <span>I</span>
+    <!-- 暂停遮罩 -->
+    <div id="pause-modal" class="modal" style="display:none">
+        <div class="modal-content">
+            <h2>暂停中</h2>
+            <button id="resume-btn" class="diff-btn">继续</button>
+        </div>
+    </div>
+
+    <div id="app">
+        <!-- 顶部 -->
+        <div class="top-bar">
+            <button id="back-btn" class="icon-btn" title="返回">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <h1 class="title">经典数独</h1>
+            <div class="spacer"></div>
+        </div>
+
+        <!-- 信息栏 -->
+        <div class="info-bar">
+            <div class="info-item">
+                <span class="info-label">难度</span>
+                <span class="info-value" id="info-diff">简单</span>
             </div>
+            <div class="info-item">
+                <span class="info-label">分数</span>
+                <span class="info-value" id="info-score">0</span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">错误</span>
+                <span class="info-value" id="info-errors">0/3</span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">时间</span>
+                <span class="info-value" id="info-time">00:00</span>
+            </div>
+            <button id="pause-btn" class="icon-btn" title="暂停">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+        </div>
+
+        <!-- 棋盘 -->
+        <div class="board-wrapper">
+            <!-- 列号 -->
             <div class="col-labels">
-                <span>1</span><span>2</span><span>3</span>
-                <span>4</span><span>5</span><span>6</span>
-                <span>7</span><span>8</span><span>9</span>
+                <div class="label-spacer"></div>
+                <div class="col-label">1</div>
+                <div class="col-label">2</div>
+                <div class="col-label">3</div>
+                <div class="col-label">4</div>
+                <div class="col-label">5</div>
+                <div class="col-label">6</div>
+                <div class="col-label">7</div>
+                <div class="col-label">8</div>
+                <div class="col-label">9</div>
             </div>
-            <div id="board" class="board"></div>
-        </div>
-
-        <!-- 数字计数 -->
-        <div id="number-counts" class="number-counts"></div>
-
-        <!-- 控制按钮 -->
-        <div class="controls">
-            <button id="undo-btn" class="control-btn" title="撤销">↩️ 撤销</button>
-            <button id="erase-btn" class="control-btn" title="擦除">🗑️ 擦除</button>
-            <button id="note-btn" class="control-btn" title="备注">📝 备注</button>
-            <button id="hint-btn" class="control-btn" title="提示">💡 提示</button>
-            <button id="new-game-btn" class="control-btn primary" title="新游戏">🎮 新游戏</button>
-        </div>
-
-        <!-- 数字输入键 -->
-        <div id="number-pad" class="number-pad">
-            <button class="num-btn" data-num="1">1</button>
-            <button class="num-btn" data-num="2">2</button>
-            <button class="num-btn" data-num="3">3</button>
-            <button class="num-btn" data-num="4">4</button>
-            <button class="num-btn" data-num="5">5</button>
-            <button class="num-btn" data-num="6">6</button>
-            <button class="num-btn" data-num="7">7</button>
-            <button class="num-btn" data-num="8">8</button>
-            <button class="num-btn" data-num="9">9</button>
-        </div>
-
-        <!-- 胜利弹窗 -->
-        <div id="win-modal" class="modal hidden">
-            <div class="modal-content">
-                <h2>🎉 恭喜!</h2>
-                <p>你成功解开了数独!</p>
-                <p>用时: <span id="final-time">00:00</span></p>
-                <button id="play-again-btn" class="primary-btn">再局</button>
-玩一            </div>
-        </div>
-
-        <!-- 游戏结束弹窗 -->
-        <div id="game-over-modal" class="modal hidden">
-            <div class="modal-content">
-                <h2>😢 游戏结束</h2>
-                <p>错误次数已达上限!</p>
-                <button id="try-again-btn" class="primary-btn">重新尝试</button>
+            <div class="board-row-wrapper">
+                <!-- 行号 -->
+                <div class="row-labels">
+                    <div class="row-label">A</div>
+                    <div class="row-label">B</div>
+                    <div class="row-label">C</div>
+                    <div class="row-label">D</div>
+                    <div class="row-label">E</div>
+                    <div class="row-label">F</div>
+                    <div class="row-label">G</div>
+                    <div class="row-label">H</div>
+                    <div class="row-label">I</div>
+                </div>
+                <!-- 网格 -->
+                <div id="board" class="board"></div>
             </div>
         </div>
+
+        <!-- 功能按钮 -->
+        <div class="action-bar">
+            <button class="action-btn" id="btn-undo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12c0 5.523 4.477 10 10 10s10-4.477 10-10S17.523 2 12 2"/><path d="M8 8H2V2"/><path d="M2 8l4.5-4.5"/></svg>
+                <span>撤销</span>
+            </button>
+            <button class="action-btn" id="btn-erase">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 20H7L3 16l9-9 8 8-4 4"/><path d="M6 11l8 8"/></svg>
+                <span>擦除</span>
+            </button>
+            <button class="action-btn" id="btn-notes">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.83 2.83 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+                <span id="notes-label">备注 off</span>
+            </button>
+            <button class="action-btn" id="btn-ad">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><text x="12" y="16" text-anchor="middle" font-size="10" fill="currentColor" stroke="none">AD</text></svg>
+                <span id="ad-label">AD off</span>
+            </button>
+            <button class="action-btn" id="btn-hint">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 015 11.9V16H7v-2.1A7 7 0 0112 2z"/></svg>
+                <span id="hint-label">提示 <b id="hint-count">1</b></span>
+            </button>
+        </div>
+
+        <!-- 数字按钮 -->
+        <div class="number-bar" id="number-bar"></div>
     </div>
 
     <script src="script.js"></script>
